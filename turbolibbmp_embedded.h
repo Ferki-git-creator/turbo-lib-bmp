@@ -1,5 +1,5 @@
 // TURBOLIBBMP_EMBEDDED.H
-// TurboLibBMP 0.1.0
+// TurboLibBMP 0.1.1
 // Embedded streaming BMP decoder
 // *IMPORTANT* no allocations, no stdio, no libc required
 // Output is produced row by row via callback
@@ -17,7 +17,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program
 
-#define TLBMP_VERSION "0.1.0"
+#define TLBMP_VERSION "0.1.1"
 
 #ifndef TURBOLIBBMP_EMBEDDED_H
 #define TURBOLIBBMP_EMBEDDED_H 1
@@ -117,10 +117,387 @@ int tlbmp_get_info(const void *bmp, tlbmp_usize size, tlbmp_info *out_info);
 int tlbmp_out_bpp(tlbmp_pixel_format fmt);
 
 
+
+// CLIP STREAM DECODE
+// ... DECODE ONLY RECT ... x0 x1 y0 y1 ... x1 y1 ARE EXCLUSIVE
+// ... OUTPUT COUNT IS x1 - x0
+// ... ESS ... LESS WORK AND LESS LCD IO
+
+static void tlbmp__decode_row_24_clip(const tlbmp_u8 *src, int width,
+                                     int x0, int x1,
+                                     tlbmp_pixel_format fmt, tlbmp_u8 *dst)
+{
+    int x;
+    int outbpp;
+    tlbmp_u8 r;
+    tlbmp_u8 g;
+    tlbmp_u8 b;
+    tlbmp_u8 a;
+
+    (void)width;
+
+    outbpp = tlbmp_out_bpp(fmt);
+    x = x0;
+    a = 0xFFu;
+
+    while (x < x1) {
+        b = src[(tlbmp_usize)x * 3u + 0u];
+        g = src[(tlbmp_usize)x * 3u + 1u];
+        r = src[(tlbmp_usize)x * 3u + 2u];
+        tlbmp__write_px(dst + (tlbmp_usize)(x - x0) * (tlbmp_usize)outbpp, fmt, r, g, b, a);
+        x++;
+    }
+}
+
+static void tlbmp__decode_row_32_bgra_clip(const tlbmp_u8 *src, int width,
+                                          int x0, int x1,
+                                          tlbmp_pixel_format fmt, tlbmp_u8 *dst)
+{
+    int x;
+    int outbpp;
+    tlbmp_u8 r;
+    tlbmp_u8 g;
+    tlbmp_u8 b;
+    tlbmp_u8 a;
+
+    (void)width;
+
+    outbpp = tlbmp_out_bpp(fmt);
+    x = x0;
+
+    while (x < x1) {
+        b = src[(tlbmp_usize)x * 4u + 0u];
+        g = src[(tlbmp_usize)x * 4u + 1u];
+        r = src[(tlbmp_usize)x * 4u + 2u];
+        a = src[(tlbmp_usize)x * 4u + 3u];
+        tlbmp__write_px(dst + (tlbmp_usize)(x - x0) * (tlbmp_usize)outbpp, fmt, r, g, b, a);
+        x++;
+    }
+}
+
+static void tlbmp__decode_row_16_masks_clip(const tlbmp_u8 *src, int width,
+                                           int x0, int x1,
+                                           tlbmp_u32 mr, tlbmp_u32 mg, tlbmp_u32 mb, tlbmp_u32 ma,
+                                           tlbmp_pixel_format fmt, tlbmp_u8 *dst)
+{
+    int x;
+    int outbpp;
+    int sr;
+    int sg;
+    int sb;
+    int sa;
+    int br;
+    int bg;
+    int bb;
+    int ba;
+    tlbmp_u16 v;
+    tlbmp_u32 r;
+    tlbmp_u32 g;
+    tlbmp_u32 b;
+    tlbmp_u32 a;
+
+    (void)width;
+
+    outbpp = tlbmp_out_bpp(fmt);
+    sr = tlbmp__mask_shift(mr);
+    sg = tlbmp__mask_shift(mg);
+    sb = tlbmp__mask_shift(mb);
+    sa = tlbmp__mask_shift(ma);
+
+    br = tlbmp__mask_bits(mr);
+    bg = tlbmp__mask_bits(mg);
+    bb = tlbmp__mask_bits(mb);
+    ba = tlbmp__mask_bits(ma);
+
+    x = x0;
+    while (x < x1) {
+        v = tlbmp__le16(src + (tlbmp_usize)x * 2u);
+
+        r = ((tlbmp_u32)v & mr) >> (tlbmp_u32)sr;
+        g = ((tlbmp_u32)v & mg) >> (tlbmp_u32)sg;
+        b = ((tlbmp_u32)v & mb) >> (tlbmp_u32)sb;
+        a = 0xFFu;
+
+        if (ma != 0u) {
+            a = ((tlbmp_u32)v & ma) >> (tlbmp_u32)sa;
+            a = (tlbmp_u32)tlbmp__scale_to_8(a, ba);
+        }
+
+        tlbmp__write_px(dst + (tlbmp_usize)(x - x0) * (tlbmp_usize)outbpp, fmt,
+                        tlbmp__scale_to_8(r, br),
+                        tlbmp__scale_to_8(g, bg),
+                        tlbmp__scale_to_8(b, bb),
+                        (tlbmp_u8)a);
+        x++;
+    }
+}
+
+static void tlbmp__decode_row_32_masks_clip(const tlbmp_u8 *src, int width,
+                                           int x0, int x1,
+                                           tlbmp_u32 mr, tlbmp_u32 mg, tlbmp_u32 mb, tlbmp_u32 ma,
+                                           tlbmp_pixel_format fmt, tlbmp_u8 *dst)
+{
+    int x;
+    int outbpp;
+    int sr;
+    int sg;
+    int sb;
+    int sa;
+    int br;
+    int bg;
+    int bb;
+    int ba;
+    tlbmp_u32 v;
+    tlbmp_u32 r;
+    tlbmp_u32 g;
+    tlbmp_u32 b;
+    tlbmp_u32 a;
+
+    (void)width;
+
+    outbpp = tlbmp_out_bpp(fmt);
+    sr = tlbmp__mask_shift(mr);
+    sg = tlbmp__mask_shift(mg);
+    sb = tlbmp__mask_shift(mb);
+    sa = tlbmp__mask_shift(ma);
+
+    br = tlbmp__mask_bits(mr);
+    bg = tlbmp__mask_bits(mg);
+    bb = tlbmp__mask_bits(mb);
+    ba = tlbmp__mask_bits(ma);
+
+    x = x0;
+    while (x < x1) {
+        v = tlbmp__le32(src + (tlbmp_usize)x * 4u);
+
+        r = (v & mr) >> (tlbmp_u32)sr;
+        g = (v & mg) >> (tlbmp_u32)sg;
+        b = (v & mb) >> (tlbmp_u32)sb;
+
+        a = 0xFFu;
+        if (ma != 0u) {
+            a = (v & ma) >> (tlbmp_u32)sa;
+            a = (tlbmp_u32)tlbmp__scale_to_8(a, ba);
+        }
+
+        tlbmp__write_px(dst + (tlbmp_usize)(x - x0) * (tlbmp_usize)outbpp, fmt,
+                        tlbmp__scale_to_8(r, br),
+                        tlbmp__scale_to_8(g, bg),
+                        tlbmp__scale_to_8(b, bb),
+                        (tlbmp_u8)a);
+        x++;
+    }
+}
+
+static void tlbmp__decode_row_paletted_clip(const tlbmp_u8 *src, int width, int bpp,
+                                           int x0, int x1,
+                                           const tlbmp_u8 *bmp, tlbmp_u32 pal_off, tlbmp_u32 pal_n,
+                                           tlbmp_pixel_format fmt, tlbmp_u8 *dst)
+{
+    int x;
+    int outbpp;
+    tlbmp_u8 r;
+    tlbmp_u8 g;
+    tlbmp_u8 b;
+    tlbmp_u8 a;
+    tlbmp_u32 idx;
+    tlbmp_u8 byte;
+    int shift;
+
+    (void)width;
+
+    outbpp = tlbmp_out_bpp(fmt);
+    a = 0xFFu;
+
+    if (bpp == 8) {
+        x = x0;
+        while (x < x1) {
+            idx = (tlbmp_u32)src[x];
+            if (idx >= pal_n) {
+                idx = 0u;
+            }
+            tlbmp__pal_get(bmp, pal_off, idx, &r, &g, &b);
+            tlbmp__write_px(dst + (tlbmp_usize)(x - x0) * (tlbmp_usize)outbpp, fmt, r, g, b, a);
+            x++;
+        }
+    } else if (bpp == 4) {
+        x = x0;
+        while (x < x1) {
+            byte = src[x >> 1];
+            if ((x & 1) == 0) {
+                idx = (tlbmp_u32)(byte >> 4);
+            } else {
+                idx = (tlbmp_u32)(byte & 0x0Fu);
+            }
+            if (idx >= pal_n) {
+                idx = 0u;
+            }
+            tlbmp__pal_get(bmp, pal_off, idx, &r, &g, &b);
+            tlbmp__write_px(dst + (tlbmp_usize)(x - x0) * (tlbmp_usize)outbpp, fmt, r, g, b, a);
+            x++;
+        }
+    } else {
+        x = x0;
+        while (x < x1) {
+            byte = src[x >> 3];
+            shift = 7 - (x & 7);
+            idx = (tlbmp_u32)((byte >> shift) & 1u);
+            if (idx >= pal_n) {
+                idx = 0u;
+            }
+            tlbmp__pal_get(bmp, pal_off, idx, &r, &g, &b);
+            tlbmp__write_px(dst + (tlbmp_usize)(x - x0) * (tlbmp_usize)outbpp, fmt, r, g, b, a);
+            x++;
+        }
+    }
+}
+
+int tlbmp_decode_stream_clip(const void *bmp, tlbmp_usize size,
+                             tlbmp_pixel_format fmt,
+                             int x0, int x1,
+                             int y0, int y1,
+                             tlbmp_span_writer writer, void *user,
+                             void *scratch, tlbmp_usize scratch_bytes)
+{
+    const tlbmp_u8 *p;
+    tlbmp_info info;
+    int rc;
+    int outbpp;
+    tlbmp_u32 src_off;
+    tlbmp_u32 src_row;
+    int y;
+    int y_src;
+    tlbmp_u8 *out;
+    const tlbmp_u8 *rowp;
+    tlbmp_usize need;
+    int span;
+
+    rc = TLBMP_RC_ERR;
+    p = (const tlbmp_u8 *)bmp;
+
+    if ((bmp == 0) || (writer == 0) || (scratch == 0)) {
+        rc = TLBMP_RC_BAD_ARGS;
+        goto end;
+    }
+
+    outbpp = tlbmp_out_bpp(fmt);
+    if (outbpp == 0) {
+        rc = TLBMP_RC_BAD_ARGS;
+        goto end;
+    }
+
+    rc = tlbmp_get_info(bmp, size, &info);
+    if (rc != TLBMP_RC_OK) {
+        goto end;
+    }
+
+    if (info.width < 0) {
+        rc = TLBMP_RC_UNSUPPORTED;
+        goto end;
+    }
+
+    if (x0 < 0) {
+        x0 = 0;
+    }
+    if (y0 < 0) {
+        y0 = 0;
+    }
+    if (x1 > info.width) {
+        x1 = info.width;
+    }
+    if (y1 > info.height) {
+        y1 = info.height;
+    }
+    if (x1 < x0) {
+        x1 = x0;
+    }
+    if (y1 < y0) {
+        y1 = y0;
+    }
+
+    span = x1 - x0;
+
+    need = (tlbmp_usize)span * (tlbmp_usize)outbpp;
+    if (scratch_bytes < need) {
+        rc = TLBMP_RC_BAD_ARGS;
+        goto end;
+    }
+
+    out = (tlbmp_u8 *)scratch;
+
+    y = y0;
+    while (y < y1) {
+        if (info.top_down != 0) {
+            y_src = y;
+        } else {
+            y_src = (info.height - 1) - y;
+        }
+
+        src_row = (tlbmp_u32)y_src;
+        src_off = info.data_offset + src_row * info.row_stride_src;
+
+        if (!tlbmp__range_ok(size, src_off, info.row_stride_src)) {
+            rc = TLBMP_RC_TRUNC;
+            goto end;
+        }
+        rowp = p + src_off;
+
+        if (span == 0) {
+            if (writer(user, y, out, 0) != 0) {
+                rc = TLBMP_RC_ERR;
+                goto end;
+            }
+            y++;
+            goto next_row;
+        }
+
+        if (info.bpp <= 8) {
+            tlbmp__decode_row_paletted_clip(rowp, info.width, info.bpp,
+                                            x0, x1,
+                                            p, info.palette_offset, info.palette_entries,
+                                            fmt, out);
+        } else if (info.bpp == 24) {
+            tlbmp__decode_row_24_clip(rowp, info.width, x0, x1, fmt, out);
+        } else if ((info.bpp == 32) && (info.compression == (int)TLBMP_BI_RGB)) {
+            tlbmp__decode_row_32_bgra_clip(rowp, info.width, x0, x1, fmt, out);
+        } else if (info.bpp == 16) {
+            tlbmp__decode_row_16_masks_clip(rowp, info.width, x0, x1,
+                                            info.masks[0], info.masks[1], info.masks[2], info.masks[3],
+                                            fmt, out);
+        } else {
+            tlbmp__decode_row_32_masks_clip(rowp, info.width, x0, x1,
+                                            info.masks[0], info.masks[1], info.masks[2], info.masks[3],
+                                            fmt, out);
+        }
+
+        if (writer(user, y, out, span) != 0) {
+            rc = TLBMP_RC_ERR;
+            goto end;
+        }
+
+        y++;
+next_row:
+        (void)0;
+    }
+
+    rc = TLBMP_RC_OK;
+
+end:
+    return rc;
+}
+
 int tlbmp_decode_stream(const void *bmp, tlbmp_usize size,
                         tlbmp_pixel_format fmt,
                         tlbmp_span_writer writer, void *user,
                         void *scratch, tlbmp_usize scratch_bytes);
+
+
+int tlbmp_decode_stream_clip(const void *bmp, tlbmp_usize size,
+                             tlbmp_pixel_format fmt,
+                             int x0, int x1,
+                             int y0, int y1,
+                             tlbmp_span_writer writer, void *user,
+                             void *scratch, tlbmp_usize scratch_bytes);
 
 
 typedef struct tlbmp_fb {
@@ -765,110 +1142,25 @@ static void tlbmp__decode_row_32_masks(const tlbmp_u8 *src, int width,
 }
 
 
+
 int tlbmp_decode_stream(const void *bmp, tlbmp_usize size,
                         tlbmp_pixel_format fmt,
                         tlbmp_span_writer writer, void *user,
                         void *scratch, tlbmp_usize scratch_bytes)
 {
-    const tlbmp_u8 *p;
     tlbmp_info info;
     int rc;
-    int outbpp;
-    tlbmp_u32 src_off;
-    tlbmp_u32 src_row;
-    int y;
-    int y_src;
-    tlbmp_u8 *out;
-    const tlbmp_u8 *rowp;
-    tlbmp_usize need;
 
-    rc = TLBMP_RC_ERR;
-    p = (const tlbmp_u8 *)bmp;
-
-    
-    if ((bmp == 0) || (writer == 0) || (scratch == 0)) {
-        rc = TLBMP_RC_BAD_ARGS;
-        goto end;
-    }
-
-    outbpp = tlbmp_out_bpp(fmt);
-    if (outbpp == 0) {
-        rc = TLBMP_RC_BAD_ARGS;
-        goto end;
-    }
-
-    
     rc = tlbmp_get_info(bmp, size, &info);
     if (rc != TLBMP_RC_OK) {
         goto end;
     }
 
-    
-    need = (tlbmp_usize)info.width * (tlbmp_usize)outbpp;
-    if (scratch_bytes < need) {
-        rc = TLBMP_RC_BAD_ARGS;
-        goto end;
-    }
-
-    
-    if (info.width < 0) {
-        rc = TLBMP_RC_UNSUPPORTED;
-        goto end;
-    }
-
-    
-    out = (tlbmp_u8 *)scratch;
-    y = 0;
-
-    while (y < info.height) {
-        
-        if (info.top_down != 0) {
-            y_src = y;
-        } else {
-            y_src = (info.height - 1) - y;
-        }
-
-        src_row = (tlbmp_u32)y_src;
-        src_off = info.data_offset + src_row * info.row_stride_src;
-
-        
-        if (!tlbmp__range_ok(size, src_off, info.row_stride_src)) {
-            rc = TLBMP_RC_TRUNC;
-            goto end;
-        }
-        rowp = p + src_off;
-
-        
-        if (info.bpp <= 8) {
-            tlbmp__decode_row_paletted(rowp, info.width, info.bpp,
-                                       p, info.palette_offset, info.palette_entries,
-                                       fmt, out);
-        } else if (info.bpp == 24) {
-            tlbmp__decode_row_24(rowp, info.width, fmt, out);
-        } else if ((info.bpp == 32) && (info.compression == (int)TLBMP_BI_RGB)) {
-            
-            tlbmp__decode_row_32_bgra(rowp, info.width, fmt, out);
-        } else if (info.bpp == 16) {
-            tlbmp__decode_row_16_masks(rowp, info.width,
-                                       info.masks[0], info.masks[1], info.masks[2], info.masks[3],
-                                       fmt, out);
-        } else {
-            
-            tlbmp__decode_row_32_masks(rowp, info.width,
-                                       info.masks[0], info.masks[1], info.masks[2], info.masks[3],
-                                       fmt, out);
-        }
-
-        
-        if (writer(user, y, out, info.width) != 0) {
-            rc = TLBMP_RC_ERR;
-            goto end;
-        }
-
-        y++;
-    }
-
-    rc = TLBMP_RC_OK;
+    rc = tlbmp_decode_stream_clip(bmp, size, fmt,
+                                  0, info.width,
+                                  0, info.height,
+                                  writer, user,
+                                  scratch, scratch_bytes);
 
 end:
     return rc;

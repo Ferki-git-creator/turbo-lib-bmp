@@ -1,27 +1,22 @@
 // TURBOLIBBMP.H
-// TURBO LIB FOR BMP ... SINGLE HEADER ... STB STYLE
-// GOALS
-// ... NO HEAP ALLOCATIONS
-// ... SMALL AND FAST DECODER FOR COMMON BMP TYPES
-// ... SIMPLE ENCODER FOR UNCOMPRESSED 24BPP AND 32BPP
-// ... C API WITH EXTERN C FOR CPLUSPLUS
+// TurboLibBMP 0.1.1
+// Single header BMP decoder and encoder
+// *IMPORTANT* no allocations, no file IO, caller provides buffers
+// License GPL-3.0
 //
-// LIMITS
-// ... INPUT MUST BE A COMPLETE BMP FILE IN MEMORY
-// ... OUTPUT BUFFER MUST BE PROVIDED BY CALLER
+// This file is part of TurboLibBMP
+// TurboLibBMP is free software you can redistribute it and or modify it
+// under the terms of the GNU General Public License as published by
+// the Free Software Foundation version 3
+// TurboLibBMP is distributed in the hope that it will be useful
+// but without any warranty without even the implied warranty of
+// merchantability or fitness for a particular purpose
+// See the GNU General Public License for more details
 //
-// QUICK START
-// ... DEFINE TURBOLIBBMP_IMPLEMENTATION IN ONE C OR CPP FILE
-// ... INCLUDE THIS HEADER
-// ... CALL tlbmp_decode OR tlbmp_encode_bmp24
-//
-// DESIGN NOTES
-// ... MINIMAL CHECKS WITH ENUM RC
-// ... WHILE LOOPS ONLY
-// ... SINGLE EXIT PER FUNCTION
-// ... NO BREAK OR CONTINUE ... USE STATE AND FLAGS
-//
-// VERSION 0.1.0
+// You should have received a copy of the GNU General Public License
+// along with this program
+
+#define TLBMP_VERSION "0.1.2"
 
 #ifndef TURBOLIBBMP_H
 #define TURBOLIBBMP_H
@@ -82,14 +77,14 @@ typedef struct tlbmp_info {
 // PUBLIC API
 
 // tlbmp_get_info
-// ... PARSES BMP HEADERS ONLY
-// ... DOES NOT DECODE PIXELS
+// PARSES BMP HEADERS ONLY
+// DOES NOT DECODE PIXELS
 int tlbmp_get_info(const void *bmp, size_t bmp_size, tlbmp_info *out_info);
 
 // tlbmp_decode
-// ... DECODE BMP INTO USER BUFFER
-// ... out_stride IN BYTES ... 0 MEANS TIGHT
-// ... out_fmt IS tlbmp_out_fmt
+// DECODE BMP INTO USER BUFFER
+// out_stride IN BYTES ... 0 MEANS TIGHT
+// out_fmt IS tlbmp_out_fmt
 int tlbmp_decode(const void *bmp, size_t bmp_size,
                  void *out_pixels, size_t out_size,
                  int out_stride, int out_fmt);
@@ -101,24 +96,24 @@ size_t tlbmp_tight_stride(int width, int fmt);
 // ENCODE ... UNCOMPRESSED ONLY
 
 // tlbmp_encode_bmp24_size
-// ... RETURNS REQUIRED OUTPUT SIZE FOR 24BPP BMP
+// RETURNS REQUIRED OUTPUT SIZE FOR 24BPP BMP
 size_t tlbmp_encode_bmp24_size(int width, int height);
 
 // tlbmp_encode_bmp24
-// ... ENCODE USER PIXELS TO 24BPP BMP
-// ... in_stride IN BYTES ... 0 MEANS TIGHT
-// ... in_fmt IS tlbmp_in_fmt
+// ENCODE USER PIXELS TO 24BPP BMP
+// in_stride IN BYTES ... 0 MEANS TIGHT
+// in_fmt IS tlbmp_in_fmt
 int tlbmp_encode_bmp24(const void *pixels, int width, int height,
                        int in_stride, int in_fmt,
                        void *out_bmp, size_t out_size,
                        size_t *out_written);
 
 // tlbmp_encode_bmp32_size
-// ... RETURNS REQUIRED OUTPUT SIZE FOR 32BPP BMP
+// RETURNS REQUIRED OUTPUT SIZE FOR 32BPP BMP
 size_t tlbmp_encode_bmp32_size(int width, int height);
 
 // tlbmp_encode_bmp32
-// ... ENCODE USER PIXELS TO 32BPP BMP
+// ENCODE USER PIXELS TO 32BPP BMP
 int tlbmp_encode_bmp32(const void *pixels, int width, int height,
                        int in_stride, int in_fmt,
                        void *out_bmp, size_t out_size,
@@ -135,8 +130,8 @@ int tlbmp_encode_bmp32(const void *pixels, int width, int height,
 #ifdef TURBOLIBBMP_IMPLEMENTATION
 
 // INTERNAL CONSTS
-// ... BMP FILE HEADER IS 14 BYTES
-// ... COMMON DIB HEADER IS 40 BYTES
+// BMP FILE HEADER IS 14 BYTES
+// COMMON DIB HEADER IS 40 BYTES
 
 #define TLBMP__U32_MAX 0xFFFFFFFFu
 #define TLBMP__BI_RGB 0u
@@ -1426,6 +1421,172 @@ done:
     return rc;
 }
 
+
+// FAST PATHS
+// ... COMMON CASES WITHOUT PALETTE OR MASKS
+// ... SPEED AND ENERGY ... SMALL EXTRA CODE
+
+static int tlbmp__decode_rgb_fast_common(const uint8_t *bmp, size_t bmp_size, const tlbmp_info *info,
+                                        uint8_t *out_pixels, int out_stride, int out_fmt)
+{
+    int rc;
+    size_t src_stride;
+    size_t y;
+    size_t h;
+    size_t w;
+    size_t off;
+    const uint8_t *pix0;
+    size_t out_bpp;
+
+    rc = TLBMP_OK;
+
+    out_bpp = tlbmp_bytes_per_pixel(out_fmt);
+    if (out_bpp == 0u) {
+        rc = TLBMP_BAD_PARAM;
+        goto done;
+    }
+
+    w = (size_t)info->width;
+    h = (size_t)info->height;
+    src_stride = tlbmp__src_row_stride_bits(info->width, info->bpp);
+
+    off = (size_t)info->data_offset;
+    if (!tlbmp__range_ok(off, src_stride * h, bmp_size)) {
+        rc = TLBMP_TRUNCATED;
+        goto done;
+    }
+
+    pix0 = bmp + off;
+
+    if (info->bpp == 24u) {
+        y = 0u;
+        while (y < h) {
+            size_t sy;
+            const uint8_t *row;
+            uint8_t *dst_row;
+
+            if (info->top_down) {
+                sy = y;
+            } else {
+                sy = h - 1u - y;
+            }
+
+            row = pix0 + sy * src_stride;
+            dst_row = out_pixels + y * (size_t)out_stride;
+
+            if (out_fmt == TLBMP_OUT_BGR24) {
+                size_t n;
+                size_t i;
+                n = w * 3u;
+                i = 0u;
+                while (i < n) {
+                    dst_row[i] = row[i];
+                    i += 1u;
+                }
+            } else if (out_fmt == TLBMP_OUT_RGB24) {
+                size_t x;
+                x = 0u;
+                while (x < w) {
+                    const uint8_t *s;
+                    uint8_t *d;
+                    s = row + x * 3u;
+                    d = dst_row + x * 3u;
+                    d[0] = s[2];
+                    d[1] = s[1];
+                    d[2] = s[0];
+                    x += 1u;
+                }
+            } else {
+                size_t x;
+                x = 0u;
+                while (x < w) {
+                    const uint8_t *s;
+                    uint8_t b;
+                    uint8_t g;
+                    uint8_t r;
+                    s = row + x * 3u;
+                    b = s[0];
+                    g = s[1];
+                    r = s[2];
+                    tlbmp__write_px(dst_row + x * out_bpp, out_fmt, r, g, b, 255u);
+                    x += 1u;
+                }
+            }
+
+            y += 1u;
+        }
+        goto done;
+    }
+
+    if (info->bpp == 32u) {
+        y = 0u;
+        while (y < h) {
+            size_t sy;
+            const uint8_t *row;
+            uint8_t *dst_row;
+
+            if (info->top_down) {
+                sy = y;
+            } else {
+                sy = h - 1u - y;
+            }
+
+            row = pix0 + sy * src_stride;
+            dst_row = out_pixels + y * (size_t)out_stride;
+
+            if (out_fmt == TLBMP_OUT_BGRA32) {
+                size_t n;
+                size_t i;
+                n = w * 4u;
+                i = 0u;
+                while (i < n) {
+                    dst_row[i] = row[i];
+                    i += 1u;
+                }
+            } else if (out_fmt == TLBMP_OUT_RGBA32) {
+                size_t x;
+                x = 0u;
+                while (x < w) {
+                    const uint8_t *s;
+                    uint8_t *d;
+                    s = row + x * 4u;
+                    d = dst_row + x * 4u;
+                    d[0] = s[2];
+                    d[1] = s[1];
+                    d[2] = s[0];
+                    d[3] = s[3];
+                    x += 1u;
+                }
+            } else {
+                size_t x;
+                x = 0u;
+                while (x < w) {
+                    const uint8_t *s;
+                    uint8_t b;
+                    uint8_t g;
+                    uint8_t r;
+                    uint8_t a;
+                    s = row + x * 4u;
+                    b = s[0];
+                    g = s[1];
+                    r = s[2];
+                    a = s[3];
+                    tlbmp__write_px(dst_row + x * out_bpp, out_fmt, r, g, b, a);
+                    x += 1u;
+                }
+            }
+
+            y += 1u;
+        }
+        goto done;
+    }
+
+    rc = TLBMP_UNSUPPORTED;
+
+done:
+    return rc;
+}
+
 // PUBLIC DECODE
 
 int tlbmp_decode(const void *bmp, size_t bmp_size,
@@ -1463,7 +1624,19 @@ int tlbmp_decode(const void *bmp, size_t bmp_size,
 
     // DISPATCH
     if (info.compression == TLBMP__BI_RGB) {
-        rc = tlbmp__decode_rgb((const uint8_t *)bmp, bmp_size, &info, palette, pal_len,
+        // FAST PATH ... 24 AND 32 WITHOUT PALETTE
+        if (info.bpp == 24u || info.bpp == 32u) {
+            rc = tlbmp__decode_rgb_fast_common((const uint8_t *)bmp, bmp_size, &info,
+                                           (uint8_t *)out_pixels, out_stride, out_fmt);
+            if (rc != TLBMP_OK) {
+                rc = tlbmp__decode_rgb((const uint8_t *)bmp, bmp_size, &info, palette, pal_len,
+                                       (uint8_t *)out_pixels, out_size, out_stride, out_fmt);
+            }
+        } else {
+            rc = tlbmp__decode_rgb((const uint8_t *)bmp, bmp_size, &info, palette, pal_len,
+                                   (uint8_t *)out_pixels, out_size, out_stride, out_fmt);
+        }
+(const uint8_t *)bmp, bmp_size, &info, palette, pal_len,
                                (uint8_t *)out_pixels, out_size, out_stride, out_fmt);
     } else if (info.compression == TLBMP__BI_BITFIELDS || info.compression == TLBMP__BI_ALPHABITFIELDS) {
         rc = tlbmp__decode_bitfields((const uint8_t *)bmp, bmp_size, &info,
