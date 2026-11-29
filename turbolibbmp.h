@@ -196,7 +196,7 @@ static uint32_t tlbmp__abs_u32_from_i32(int32_t v)
 {
     uint32_t r;
     if (v < 0) {
-        r = (uint32_t)(-v);
+        r = (uint32_t)0 - (uint32_t)v;
     } else {
         r = (uint32_t)v;
     }
@@ -1636,8 +1636,6 @@ int tlbmp_decode(const void *bmp, size_t bmp_size,
             rc = tlbmp__decode_rgb((const uint8_t *)bmp, bmp_size, &info, palette, pal_len,
                                    (uint8_t *)out_pixels, out_size, out_stride, out_fmt);
         }
-(const uint8_t *)bmp, bmp_size, &info, palette, pal_len,
-                               (uint8_t *)out_pixels, out_size, out_stride, out_fmt);
     } else if (info.compression == TLBMP__BI_BITFIELDS || info.compression == TLBMP__BI_ALPHABITFIELDS) {
         rc = tlbmp__decode_bitfields((const uint8_t *)bmp, bmp_size, &info,
                                      (uint8_t *)out_pixels, out_stride, out_fmt);
